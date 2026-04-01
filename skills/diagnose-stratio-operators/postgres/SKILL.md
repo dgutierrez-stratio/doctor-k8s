@@ -29,7 +29,41 @@ description: Command reference library for diagnosing the postgres-operator and 
 
 ---
 
-## Phase O1 — Operator Kustomization
+## Phase O0 — Quick Signal  →  [Error] [Pod State] [Operator Health]
+
+*Always run first, before any other O/C phase. Run all commands in parallel. The output determines which phases to run next.*
+
+```bash
+# 1. Operator Kustomization (compact status)
+kubectl get kustomization system-services-postgres-operator -n keos-datastores \
+  -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} reason={.status.conditions[?(@.type=="Ready")].reason}{"\n"}msg={.status.conditions[?(@.type=="Ready")].message}'
+
+# 2. Operator pods (count + state)
+kubectl get pods -n keos-datastores -l app.kubernetes.io/name=postgres-operator --no-headers
+
+# 3. CR global status
+kubectl get {kind} {name} -n {tenantName}-datastores \
+  -o jsonpath='globalStatus={.status.globalStatus.status}'
+
+# 4. CR Kustomization (compact status)
+kubectl get kustomization apps-{cr-name} -n {tenantName}-datastores \
+  -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} reason={.status.conditions[?(@.type=="Ready")].reason}{"\n"}msg={.status.conditions[?(@.type=="Ready")].message}'
+```
+
+**Route based on O0 output:**
+
+| O0 signal | Next phase(s) |
+|---|---|
+| Operator ks NotReady, `DependencyNotReady` | O4 (Vault + secrets-operator) → Cascading Failure Rule |
+| Operator ks NotReady, other reason | O2 (HelmRelease full) → O5 (CRDs if "no matches for kind") |
+| Operator pods not Running | O3 (full: describe + logs) + O6 (webhooks) |
+| CR `globalStatus=NOK/ERROR` | C2 (CR ks full) + C3 (namespace deps) + C4 (operator logs for this CR) |
+| CR ks NotReady | C2 (full) + C3 |
+| CR OK but component degraded | Component deep-dive (Patroni) |
+
+---
+
+## Phase O1 — Operator Kustomization  →  [Dependency Chain] [Operator Health]
 
 ```bash
 kubectl get kustomization system-services-postgres-operator -n keos-datastores -o yaml
@@ -37,7 +71,7 @@ kubectl get kustomization system-services-postgres-operator -n keos-datastores -
 
 **Look for:** `READY=False`. If reason is `DependencyNotReady`, go to Phase O4 (prerequisites).
 
-## Phase O2 — Operator HelmRelease
+## Phase O2 — Operator HelmRelease  →  [Source] [Operator Health]
 
 ```bash
 kubectl describe helmrelease postgres-operator -n keos-datastores
@@ -52,7 +86,7 @@ helm get values postgres-operator -n keos-datastores
 | `InstallFailed` | CRD conflict, RBAC issue, or resource limits | Read `status.conditions[0].message` |
 | `UpgradeFailed` | Schema change, immutable field, or webhook rejection | Check operator logs and previous Helm revision |
 
-## Phase O3 — Operator Pods
+## Phase O3 — Operator Pods  →  [Pod State] [Operator Health]
 
 ```bash
 kubectl get pods -n keos-datastores -l app.kubernetes.io/name=postgres-operator
@@ -61,7 +95,7 @@ kubectl logs -n keos-datastores -l app.kubernetes.io/name=postgres-operator --ta
 
 **Look for:** `CrashLoopBackOff`, `ImagePullBackOff`, `Pending`. Read logs for panic traces or startup errors.
 
-## Phase O4 — Prerequisites (secrets-operator + Vault)
+## Phase O4 — Prerequisites (secrets-operator + Vault)  →  [Dependency Chain] [Operator Health]
 
 ```bash
 kubectl get pods -n keos-core -l app.kubernetes.io/name=secrets-operator
@@ -73,7 +107,7 @@ kubectl get pods -n keos-vault
 
 **If Vault is unreachable:** postgres-operator cannot initialize secrets or generate certificates. Fix Vault first, then operator will reconcile.
 
-## Phase O5 — CRDs
+## Phase O5 — CRDs  →  [Operator Health]
 
 ```bash
 kubectl get crd pgclusters.postgres.stratio.com
@@ -87,7 +121,7 @@ kubectl get crd pgbackups.postgres.stratio.com
 flux reconcile helmrelease postgres-operator -n keos-datastores
 ```
 
-## Phase O6 — Webhooks
+## Phase O6 — Webhooks  →  [Error] [Operator Health]
 
 ```bash
 kubectl get validatingwebhookconfigurations | grep -i "pg\|postgres\|stratio"
@@ -103,7 +137,7 @@ kubectl rollout restart deployment postgres-operator -n keos-datastores
 
 ---
 
-## Phase C1 — CR Health Status
+## Phase C1 — CR Health Status  →  [Error]
 
 ```bash
 kubectl get pgclusters,pgbouncers,pgbackuprepositories,pgbackups -n {tenantName}-datastores
@@ -116,7 +150,7 @@ kubectl get pgbackup {name} -n {tenantName}-datastores -o jsonpath='{.status.glo
 
 Status values: `OK`/`WARNING` = operational. `NOK`/`ERROR` = failed → continue to C2.
 
-## Phase C2 — CR Kustomization (Flux Level)
+## Phase C2 — CR Kustomization (Flux Level)  →  [Dependency Chain] [Substitution Variables]
 
 Every CR instance is managed by a Kustomization named `apps-{cr-name}` in the tenant datastores namespace.
 
@@ -129,7 +163,7 @@ kubectl get kustomization apps-{cr-name} -n {tenantName}-datastores -o yaml
 - `spec.postBuild.substituteFrom` — are the referenced ConfigMaps and Secrets present?
 - `status.conditions[0].message` — exact error
 
-## Phase C3 — CR Dependencies in Namespace
+## Phase C3 — CR Dependencies in Namespace  →  [Substitution Variables]
 
 ```bash
 kubectl get configmap keos-runtime-info -n {tenantName}-datastores
@@ -148,7 +182,7 @@ kubectl get secretsidentities -n {tenantName}-datastores
 | `PG_BACKUP_REPOSITORY_NAME` | Tenant RSIP `components.pgbackuprepository[].name` |
 | `PGBOUNCER_NAME` | Tenant RSIP `components.pgbouncer[].name` |
 
-## Phase C4 — Operator Reconciliation Logs for This CR
+## Phase C4 — Operator Reconciliation Logs for This CR  →  [Pod State]
 
 ```bash
 kubectl logs -n keos-datastores -l app.kubernetes.io/name=postgres-operator --tail=500 | grep -i "{cr-name}"

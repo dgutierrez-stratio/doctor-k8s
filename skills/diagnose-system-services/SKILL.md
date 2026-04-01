@@ -5,7 +5,7 @@ description: Command reference library for diagnosing any keos-system-services c
 
 # System Services — Tool Library
 
-> **Command reference used by `diagnose-deep-dive`.** Run only the phases requested. Do not produce a report or analysis from this file.
+> **Reference library consulted by `diagnose-deep-dive` for edge cases.** `diagnose-deep-dive` handles common failures inline. Consult this library only when the deep-dive decision tree says "unclear" or explicitly references an SS phase. **Cherry-pick the specific commands relevant to the hypothesis — do not run an entire phase.**
 
 ---
 
@@ -29,7 +29,7 @@ Use this table to locate a failing component when only its name is known.
 
 ---
 
-## Phase SS1 — Component Resolution
+## Phase SS1 — Component Resolution  →  [GitOps Context]
 
 Identify the component's full Flux context. Run in parallel:
 
@@ -53,82 +53,69 @@ kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A \
 
 ---
 
-## Phase SS2 — Flux Layer
+## Phase SS2 — Flux Layer  →  [Error] [Source]
 
-Full Flux status and Helm history. Run in parallel:
+**Primary (run first, pick the 1-2 that match the error):**
 
 ```bash
-# Full Kustomization conditions (untruncated)
+# Full error message for Kustomization or HelmRelease — pick whichever is failing
 kubectl describe kustomization system-services-<component-name> -n <namespace>
+helm history <component-name> -n <namespace> --max 3 2>/dev/null
+```
 
-# Full HelmRelease conditions + events
-kubectl describe helmrelease <component-name> -n <namespace>
+**Supplemental (only if primary is inconclusive):**
 
-# Helm release history (last 5 attempts)
-helm history <component-name> -n <namespace> --max 5 2>/dev/null
-
-# Current effective values rendered by Flux
-helm get values <component-name> -n <namespace> 2>/dev/null
-
-# HelmRepository the chart is pulled from
+```bash
+# HelmRepository source status
 kubectl get helmrelease <component-name> -n <namespace> \
   -o jsonpath='{.spec.chart.spec.sourceRef.kind}/{.spec.chart.spec.sourceRef.name}'
-# Then check that repository:
 kubectl get helmrepository <repo-name> -n flux-system \
   -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} url={.spec.url}'
 
-# Kustomization events
-kubectl get events -n <namespace> \
-  --field-selector=involvedObject.name=system-services-<component-name> \
-  --sort-by='.lastTimestamp'
+# Effective values (only if InstallFailed with a values-related message)
+helm get values <component-name> -n <namespace> 2>/dev/null
 ```
 
 **What to look for:**
 - `ChartFetchFailed` → HelmRepository unreachable or chart version not published yet
 - `InstallFailed` / `UpgradeFailed` → read the full message; often a CRD conflict, immutable field, or webhook rejection
-- `DependencyNotReady` → one of the Kustomization's `dependsOn` entries is not ready; go to SS5
-- `ValuesError` → a `valuesFrom` ConfigMap or Secret is missing; go to SS4
+- `DependencyNotReady` → one of the Kustomization's `dependsOn` entries is not ready; use SS5
+- `ValuesError` → a `valuesFrom` ConfigMap or Secret is missing; use SS4
 
 ---
 
-## Phase SS3 — Pod Health
+## Phase SS3 — Pod Health  →  [Pod State]
+
+**Primary — run for the first failing pod only:**
 
 ```bash
-# All pods for the component
 kubectl get pods -n <namespace> -l app.kubernetes.io/name=<component-name> --no-headers
-# Fallback if the label does not match:
-kubectl get pods -n <namespace> --no-headers
+kubectl logs <first-failing-pod> -n <namespace> --tail=50 2>/dev/null
+```
 
-# For each non-Running pod — run in parallel:
+**Supplemental — based on pod state:**
+
+```bash
+# CrashLoopBackOff: previous container exit reason
+kubectl logs <pod-name> -n <namespace> --previous --tail=50 2>/dev/null
+
+# Init:Error: vault-agent-init failure
+kubectl logs <pod-name> -n <namespace> -c vault-agent-init --tail=50 2>/dev/null
+
+# Pending / CreateContainerConfigError: scheduling or missing config
 kubectl describe pod <pod-name> -n <namespace>
-kubectl logs <pod-name> -n <namespace> --tail=150 2>/dev/null
-kubectl logs <pod-name> -n <namespace> --previous --tail=80 2>/dev/null
-
-# Init container logs (common for Vault-injected secrets)
-kubectl logs <pod-name> -n <namespace> -c vault-agent-init --tail=80 2>/dev/null
-kubectl logs <pod-name> -n <namespace> -c vault-agent --tail=50 2>/dev/null
-
-# Pod readiness: are endpoints populated?
-kubectl get endpoints -n <namespace> \
-  -o custom-columns="NAME:.metadata.name,ENDPOINTS:.subsets[*].addresses[*].ip" 2>/dev/null
-
-# Recent pod-level events
-kubectl get events -n <namespace> \
-  --field-selector=type=Warning \
-  --sort-by='.lastTimestamp' | tail -20
 ```
 
 **What to look for:**
-- `CrashLoopBackOff` → read `--previous` logs; often a missing secret or misconfigured connection
-- `Init:Error` / `Init:CrashLoopBackOff` → vault-agent-init failed; Vault is likely unsealed but the policy/role has no access to this path
-- `Pending` → `FailedScheduling`; check resource requests vs node capacity, and PodAntiAffinity constraints
-- `CreateContainerConfigError` → a referenced ConfigMap or Secret does not exist
-- `ImagePullBackOff` → wrong registry URL or missing pull secret; cross-check `CONTAINER_REGISTRY_URL` in `keos-runtime-info`
-- Empty endpoints → pods exist but are not Ready; the service has no healthy backends
+- `CrashLoopBackOff` → `--previous` logs show the exit error
+- `Init:Error` → vault-agent-init logs show `permission denied` (Vault policy) or connection refused (Vault sealed/network)
+- `Pending` → describe pod Events: `FailedScheduling` (resource pressure, anti-affinity)
+- `CreateContainerConfigError` → missing referenced ConfigMap or Secret (check SS4)
+- `ImagePullBackOff` → wrong registry or missing pull secret; check `CONTAINER_REGISTRY_URL` in `keos-runtime-info`
 
 ---
 
-## Phase SS4 — Configuration & Substitution
+## Phase SS4 — Configuration & Substitution  →  [Substitution Variables]
 
 Verify that all configuration inputs required by the component are available.
 
@@ -175,7 +162,7 @@ kubectl get pod <pod-name> -n <namespace> \
 
 ---
 
-## Phase SS5 — Dependency Chain
+## Phase SS5 — Dependency Chain  →  [Dependency Chain] [Foundational Layer]
 
 ### Kustomization-level dependencies
 
@@ -184,58 +171,43 @@ kubectl get pod <pod-name> -n <namespace> \
 kubectl get kustomization system-services-<component-name> -n <namespace> \
   -o jsonpath='{range .spec.dependsOn[*]}{.namespace}{"\t"}{.name}{"\n"}{end}'
 
-# Check each dependency's ready status
+# Check each dependency's ready status (run for each dep listed above)
 kubectl get kustomization <dep-name> -n <dep-namespace> \
   -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} reason={.status.conditions[?(@.type=="Ready")].reason}'
 ```
 
 ### Foundational chain check
 
-Almost every system-service implicitly depends on this chain. When a component fails with no obvious config error, check the chain top-down and stop at the first `READY=False`:
+Run these 3 commands first. Stop and report if any shows `READY=False` — do not run further:
 
 ```bash
-# Run all in parallel
-kubectl get kustomization system-services-cert-manager -n keos-core \
-  -o jsonpath='cert-manager: ready={.status.conditions[?(@.type=="Ready")].status}'
-
-kubectl get kustomization system-services-etcd-vault -n keos-vault \
-  -o jsonpath='etcd-vault: ready={.status.conditions[?(@.type=="Ready")].status}'
-
-kubectl get kustomization system-services-vault-operator -n keos-vault \
-  -o jsonpath='vault-operator: ready={.status.conditions[?(@.type=="Ready")].status}'
-
-kubectl get kustomization system-services-vault -n keos-vault \
-  -o jsonpath='vault: ready={.status.conditions[?(@.type=="Ready")].status}'
-
-kubectl get pods -n keos-vault \
-  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'
-
-kubectl exec -n keos-vault vault-0 -- vault status 2>/dev/null \
-  | grep -E "Sealed|HA Enabled|Active Node"
-
-kubectl get kustomization system-services-vault-agent-injector -n keos-core \
-  -o jsonpath='vault-agent-injector: ready={.status.conditions[?(@.type=="Ready")].status}'
-
-kubectl get kustomization system-services-secrets-operator -n keos-core \
-  -o jsonpath='secrets-operator: ready={.status.conditions[?(@.type=="Ready")].status}'
-
-kubectl get pods -n keos-core -l app.kubernetes.io/name=secrets-operator \
-  -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\n"}{end}'
+kubectl get kustomization system-services-vault -n keos-vault --no-headers
+kubectl get kustomization system-services-secrets-operator -n keos-core --no-headers
+kubectl get pods -n keos-vault --no-headers
 ```
 
-**Chain interpretation:**
+If vault or secrets-operator is not ready, run the full chain top-down — stop at the first `READY=False`:
+
 ```
 cert-manager → etcd-vault → vault-operator → vault → vault-agent-injector → secrets-operator
-                                                ↓
-                                         (all components that need Vault secrets)
 ```
-- **Vault sealed** → vault-agent-injector cannot inject secrets → any pod with vault annotations stays in `Init:0/1`
-- **secrets-operator down** → SecretsBundle/SecretsIdentity CRs not reconciled → application secrets not created
+
+```bash
+# Run only the next component in the chain after the failing one
+kubectl get kustomization system-services-cert-manager -n keos-core --no-headers
+kubectl get kustomization system-services-etcd-vault -n keos-vault --no-headers
+kubectl get kustomization system-services-vault-operator -n keos-vault --no-headers
+kubectl exec -n keos-vault vault-0 -- vault status 2>/dev/null | grep -E "Sealed|HA Enabled"
+kubectl get kustomization system-services-vault-agent-injector -n keos-core --no-headers
+```
+
+- **Vault sealed** → vault-agent-injector cannot inject secrets → pods with vault annotations stay in `Init:0/1`
+- **secrets-operator down** → SecretsBundle CRs not reconciled → application secrets not created
 - **cert-manager down** → TLS certificates not issued → components requiring TLS cannot start
 
 ---
 
-## Phase SS6 — Networking
+## Phase SS6 — Networking  →  [Namespace & Network] [Permissions & Network]
 
 ```bash
 # All NetworkPolicies in the component's namespace
@@ -275,7 +247,7 @@ kubectl describe ingress <ingress-name> -n <namespace>
 
 ---
 
-## Phase SS7 — RBAC & Permissions
+## Phase SS7 — RBAC & Permissions  →  [Permissions & Network]
 
 ```bash
 # Find the ServiceAccount used by the component pods
@@ -318,7 +290,7 @@ kubectl auth can-i create tokenreviews --as=system:serviceaccount:<namespace>:<s
 
 ---
 
-## Phase SS8 — Secret Availability
+## Phase SS8 — Secret Availability  →  [Substitution Variables] [Permissions & Network]
 
 ```bash
 # --- Vault-injected secrets ---
