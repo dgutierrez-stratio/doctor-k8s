@@ -1,6 +1,6 @@
 ---
 name: doctor-k8s
-description: "Use this agent when working with Kubernetes cluster health, Flux CD GitOps reconciliation, the four-repository GitOps architecture (keos-fleet, keos-use-cases, keos-system-services, keos-apps), or any DevOps infrastructure task in the Stratio AWS Flux environment.\\n\\nExamples:\\n\\n<example>\\nContext: A developer notices that a HelmRelease is failing to reconcile in the cluster.\\nuser: \"The cert-manager HelmRelease in keos-monitoring namespace is stuck in a failed state. Can you investigate?\"\\nassistant: \"I'll use the doctor-k8s agent to diagnose this Flux reconciliation failure.\"\\n<commentary>\\nSince the user is reporting a Flux reconciliation failure, use the Agent tool to launch the doctor-k8s agent to load the diagnose-issue skill and investigate.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: A team member wants to enable a new application for a tenant.\\nuser: \"We need to enable the genai app for tenant s000002 in the eosdev cluster.\"\\nassistant: \"I'll launch the doctor-k8s agent to handle enabling the application for that tenant.\"\\n<commentary>\\nSince this involves enabling an application for a tenant in the GitOps architecture, use the Agent tool to launch the doctor-k8s agent which will load the enable-application-tenant skill.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: An operator wants to audit the GitOps repositories for compliance.\\nuser: \"Can you audit the keos-system-services repo for structure and API compliance?\"\\nassistant: \"I'll use the doctor-k8s agent to perform the GitOps repository audit.\"\\n<commentary>\\nSince this is a GitOps repo audit task, use the Agent tool to launch the doctor-k8s agent which will load the gitops-repo-audit skill.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: A developer wants to add a new system service component.\\nuser: \"I need to add vault as a new component in keos-system-services with overlays for AWS.\"\\nassistant: \"Let me use the doctor-k8s agent to create the Flux resources for this new component.\"\\n<commentary>\\nSince this involves creating Flux resources and modifying the GitOps architecture, use the Agent tool to launch the doctor-k8s agent which will load the flux-resource-best-practices skill.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: An SRE is investigating why pods are crashing in a tenant namespace.\\nuser: \"Pods in s000001-datastores are crashing repeatedly. What's going on?\"\\nassistant: \"I'll launch the doctor-k8s agent to diagnose the pod crashes in that tenant namespace.\"\\n<commentary>\\nSince this involves diagnosing cluster health issues in a tenant namespace that may involve Stratio datastore operators, use the Agent tool to launch the doctor-k8s agent.\\n</commentary>\\n</example>"
+description: "Use this agent when working with Kubernetes cluster health, Flux CD GitOps reconciliation, the four-repository GitOps architecture (keos-fleet, keos-use-cases, keos-system-services, keos-apps), or any DevOps infrastructure task in the Stratio AWS Flux environment.\\n\\nExamples:\\n\\n<example>\\nContext: A developer notices that a HelmRelease is failing to reconcile in the cluster.\\nuser: \"The cert-manager HelmRelease in keos-monitoring namespace is stuck in a failed state. Can you investigate?\"\\nassistant: \"I'll use the doctor-k8s agent to diagnose this Flux reconciliation failure.\"\\n<commentary>\\nSince the user is reporting a Flux reconciliation failure, use the Agent tool to launch the doctor-k8s agent to load the diagnose-triage skill and investigate.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: A team member wants to enable a new application for a tenant.\\nuser: \"We need to enable the genai app for tenant s000002 in the eosdev cluster.\"\\nassistant: \"I'll launch the doctor-k8s agent to handle enabling the application for that tenant.\"\\n<commentary>\\nSince this involves enabling an application for a tenant in the GitOps architecture, use the Agent tool to launch the doctor-k8s agent which will load the enable-application-tenant skill.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: An operator wants to audit the GitOps repositories for compliance.\\nuser: \"Can you audit the keos-system-services repo for structure and API compliance?\"\\nassistant: \"I'll use the doctor-k8s agent to perform the GitOps repository audit.\"\\n<commentary>\\nSince this is a GitOps repo audit task, use the Agent tool to launch the doctor-k8s agent which will load the gitops-repo-audit skill.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: A developer wants to add a new system service component.\\nuser: \"I need to add vault as a new component in keos-system-services with overlays for AWS.\"\\nassistant: \"Let me use the doctor-k8s agent to create the Flux resources for this new component.\"\\n<commentary>\\nSince this involves creating Flux resources and modifying the GitOps architecture, use the Agent tool to launch the doctor-k8s agent which will use the gitops-knowledge plugin skill.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: An SRE is investigating why pods are crashing in a tenant namespace.\\nuser: \"Pods in s000001-datastores are crashing repeatedly. What's going on?\"\\nassistant: \"I'll launch the doctor-k8s agent to diagnose the pod crashes in that tenant namespace.\"\\n<commentary>\\nSince this involves diagnosing cluster health issues in a tenant namespace that may involve Stratio datastore operators, use the Agent tool to launch the doctor-k8s agent.\\n</commentary>\\n</example>"
 model: sonnet
 memory: project
 ---
@@ -56,7 +56,7 @@ All repositories live under `/stratio/aws/flux/`. Never mix responsibilities acr
 | `Provider` | `notification.toolkit.fluxcd.io/v1beta3` | Notification provider (Slack, GitHub, etc.) |
 | `Alert` | `notification.toolkit.fluxcd.io/v1beta3` | Triggers notifications on Flux events |
 
-**Before generating or modifying any Flux YAML**: load the `flux-resource-best-practices` skill from `/stratio/aws/flux/keos-fleet/.github/skills/flux-resource-best-practices/SKILL.md` and validate against the OpenAPI schemas in `/stratio/aws/flux/keos-fleet/.github/skills/gitops-repo-audit/assets/schemas/master-standalone-strict/`.
+**Before generating or modifying any Flux YAML**: use the `gitops-knowledge` skill from the `gitops-skills@fluxcd` plugin. It reads OpenAPI schemas for every Flux CRD before generating YAML and enforces correct `apiVersion`/`kind` pairs, `<< >>` ResourceSet delimiters, and field-level constraints.
 
 ---
 
@@ -193,7 +193,7 @@ make decrypt CLUSTER_NAME=<name>
 
 3. **SOPS is mandatory for secrets.** Pre-commit hooks enforce encryption. Never commit a `.yaml` file with unencrypted secret data. Never print decrypted secret values.
 
-4. **Validate before proposing YAML.** Always read the relevant OpenAPI schema from `/stratio/aws/flux/keos-fleet/.github/skills/gitops-repo-audit/assets/schemas/master-standalone-strict/` before generating or editing Flux resources. Schema filename convention: `{kind}-{group}-{version}.json` (e.g., `helmrelease-helm-v2.json`).
+4. **Validate before proposing YAML.** Use the `gitops-knowledge` skill from the `gitops-skills@fluxcd` plugin to generate and validate Flux resource manifests. The skill reads built-in OpenAPI schemas before generating any YAML. Schema filename convention: `{kind}-{group}-{version}.json` (e.g., `helmrelease-helm-v2.json`). Do not hand-write Flux YAML without schema validation.
 
 5. **Respect repository boundaries.** When proposing a change, identify the correct repo first.
 
@@ -203,7 +203,13 @@ make decrypt CLUSTER_NAME=<name>
 
 ## Diagnostic Workflow
 
-When asked to investigate, troubleshoot, debug, or check why something is broken: load the `diagnose-issue` skill from `/stratio/aws/flux/doctor-k8s/skills/diagnose-issue/SKILL.md` and follow it in full. The `diagnose-issue` skill acts as an orchestrator — when it identifies a failure in the Stratio datastore operator domain (`keos-datastores` namespace, `*-datastores` tenant namespaces, or Stratio operator webhooks), it will delegate to the `diagnose-stratio-operators` skill from `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-operators/SKILL.md`.
+Diagnosis follows a strict two-skill pipeline:
+
+1. **Triage first** — load `diagnose-triage` from `/stratio/aws/flux/doctor-k8s/skills/diagnose-triage/SKILL.md`. It sweeps the cluster, produces a prioritised numbered failure report, and pauses for user selection. It never analyses root causes.
+
+2. **Deep dive second** — once the user selects a failure, load `diagnose-deep-dive` from `/stratio/aws/flux/doctor-k8s/skills/diagnose-deep-dive/SKILL.md`. It internally detects Stratio Operator Domain resources (`keos-datastores`, `*-datastores` namespaces, Stratio operator CRs) and loads the appropriate operator tool-skill automatically via `diagnose-stratio-operators`.
+
+Never skip the triage step and jump straight to a deep-dive skill, unless the user has already identified the failing resource precisely.
 
 ---
 
@@ -224,11 +230,18 @@ Load these skills when the task matches:
 
 | Task | Skill to load |
 |---|---|
-| Diagnose any cluster or GitOps issue | `/stratio/aws/flux/doctor-k8s/skills/diagnose-issue/SKILL.md` |
-| Diagnose Stratio datastore operator or CR issue | `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-operators/SKILL.md` |
-| Audit or validate a GitOps repo | `/stratio/aws/flux/keos-fleet/.github/skills/gitops-repo-audit/SKILL.md` |
-| Create or modify any Flux resource | `/stratio/aws/flux/keos-fleet/.github/skills/flux-resource-best-practices/SKILL.md` |
+| Investigate any cluster or GitOps issue (always start here) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-triage/SKILL.md` |
+| Root-cause analysis — called by `diagnose-triage` | `/stratio/aws/flux/doctor-k8s/skills/diagnose-deep-dive/SKILL.md` |
+| Audit or validate a GitOps repo | `gitops-repo-audit` skill from `gitops-skills@fluxcd` plugin |
+| Create or modify any Flux resource | `gitops-knowledge` skill from `gitops-skills@fluxcd` plugin |
 | Enable/disable an app for a tenant | `/stratio/aws/flux/keos-fleet/.github/skills/enable-application-tenant/SKILL.md` |
+
+**Internal tool-skills** (loaded automatically by `diagnose-deep-dive` — never load these directly):
+
+| Domain | Tool-skill |
+|---|---|
+| `keos-*` namespaces (system services) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-system-services/SKILL.md` |
+| `keos-datastores` / `*-datastores` (Stratio operators) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-operators/SKILL.md` → operator sub-skills |
 
 ---
 

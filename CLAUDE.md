@@ -53,7 +53,7 @@ All repositories live under `/stratio/aws/flux/`. Never mix responsibilities acr
 | `Provider` | `notification.toolkit.fluxcd.io/v1beta3` | Notification provider (Slack, GitHub, etc.) |
 | `Alert` | `notification.toolkit.fluxcd.io/v1beta3` | Triggers notifications on Flux events |
 
-**Before generating or modifying any Flux YAML**: load the `flux-resource-best-practices` skill from `/stratio/aws/flux/keos-fleet/.github/skills/flux-resource-best-practices/SKILL.md` and validate against the OpenAPI schemas in `/stratio/aws/flux/keos-fleet/.github/skills/gitops-repo-audit/assets/schemas/master-standalone-strict/`.
+**Before generating or modifying any Flux YAML**: use the `gitops-knowledge` skill from the `gitops-skills@fluxcd` plugin. It reads OpenAPI schemas for every Flux CRD before generating YAML and enforces correct `apiVersion`/`kind` pairs, `<< >>` ResourceSet delimiters, and field-level constraints.
 
 ---
 
@@ -149,7 +149,7 @@ spec:
 
 3. **SOPS is mandatory for secrets.** Pre-commit hooks enforce encryption. Never commit a `.yaml` file with unencrypted secret data. Never print decrypted secret values.
 
-4. **Validate before proposing YAML.** Always read the relevant OpenAPI schema from `/stratio/aws/flux/keos-fleet/.github/skills/gitops-repo-audit/assets/schemas/master-standalone-strict/` before generating or editing Flux resources. Schema filename convention: `{kind}-{group}-{version}.json` (e.g., `helmrelease-helm-v2.json`).
+4. **Validate before proposing YAML.** Use the `gitops-knowledge` skill from the `gitops-skills@fluxcd` plugin to generate and validate Flux resource manifests. The skill reads built-in OpenAPI schemas before generating any YAML. Schema filename convention: `{kind}-{group}-{version}.json` (e.g., `helmrelease-helm-v2.json`). Do not hand-write Flux YAML without schema validation.
 
 5. **Respect repository boundaries.** When proposing a change, identify the correct repo first. Mixing system services into keos-apps or cluster config into keos-system-services breaks the architecture.
 
@@ -188,16 +188,18 @@ Load these skills when the task matches:
 |---|---|
 | Investigate any cluster or GitOps issue (always start here) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-triage/SKILL.md` |
 | Root-cause analysis — called by `diagnose-triage` | `/stratio/aws/flux/doctor-k8s/skills/diagnose-deep-dive/SKILL.md` |
-| Audit or validate a GitOps repo | `/stratio/aws/flux/keos-fleet/.github/skills/gitops-repo-audit/SKILL.md` |
-| Create or modify any Flux resource | `/stratio/aws/flux/keos-fleet/.github/skills/flux-resource-best-practices/SKILL.md` |
+| Audit or validate a GitOps repo | `gitops-repo-audit` skill from `gitops-skills@fluxcd` plugin |
+| Create or modify any Flux resource | `gitops-knowledge` skill from `gitops-skills@fluxcd` plugin |
 | Enable/disable an app for a tenant | `/stratio/aws/flux/keos-fleet/.github/skills/enable-application-tenant/SKILL.md` |
 
-**Internal tool-skills** (loaded automatically by `diagnose-deep-dive` — never load these directly):
+**Internal tool-skills** (loaded automatically — never load these directly):
 
-| Domain | Tool-skill |
+| Loaded by | Tool-skill |
 |---|---|
-| `keos-*` namespaces (system services) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-system-services/SKILL.md` |
-| `keos-datastores` / `*-datastores` (Stratio operators) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-operators/SKILL.md` → operator sub-skills |
+| `diagnose-triage` (report rendering) | `/stratio/aws/flux/doctor-k8s/skills/triage-report/SKILL.md` |
+| `diagnose-deep-dive` — `keos-*` namespaces (system services) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-system-services/SKILL.md` |
+| `diagnose-deep-dive` — `keos-datastores` / `*-datastores` (Stratio operators) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-operators/SKILL.md` → operator sub-skills |
+| `diagnose-deep-dive` — `*-apps` / `*-genai` / `*-rocket` / `*-intelligence` (Stratio apps) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-applications/SKILL.md` |
 
 ---
 

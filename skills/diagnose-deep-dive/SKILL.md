@@ -1,6 +1,6 @@
 ---
 name: diagnose-deep-dive
-description: Perform a deep-dive root-cause analysis on a specific failing resource identified by the triage sweep. Detects the resource domain (generic, Stratio operator, or system service) in Phase 0 before running any commands, then routes to the appropriate tool-skill branch — eliminating command duplication. Produces a structured finding with a plain-language root cause and blast radius summary. Report format is homogeneous across all domains.
+description: Perform a deep-dive root-cause analysis on a specific failing resource identified by the triage sweep. Detects the resource domain (Stratio operator, system service, or Stratio application) in Phase 0 before running any commands, then routes to the appropriate tool-skill branch — eliminating command duplication. Produces a structured finding with a plain-language root cause and blast radius summary. Report format is homogeneous across all domains.
 ---
 
 # Diagnose Deep-Dive Skill
@@ -27,45 +27,26 @@ description: Perform a deep-dive root-cause analysis on a specific failing resou
    | Resource kind/name matches a Stratio operator (`postgres-operator`, `opensearch-operator`, `kafka-operator`, `hdfs-operator`) or CR (`PgCluster`, `PgBouncer`, `PgBackupRepository`, `PgBackup`, `OsCluster`, `Kafka`, `HdfsCluster`, …) | **Operator Domain** |
    | Namespace matches `keos-*` (any `keos-` prefix except `keos-datastores`) | **System Services Domain** |
    | Kustomization `spec.path` contains `keos-system-services` | **System Services Domain** |
-   | Everything else | **Generic Domain** |
+   | Everything else | **Stratio Application Domain** |
 
 3. Load the tool-skill for the domain — **before running any diagnostic commands**:
    - **Operator Domain:** Load `diagnose-stratio-operators` from `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-operators/SKILL.md`. Run its 4 detection commands to identify the specific operator type. Load the matching operator sub-skill as the command reference for Branch B.
    - **System Services Domain:** Load `diagnose-system-services` from `/stratio/aws/flux/doctor-k8s/skills/diagnose-system-services/SKILL.md`.
-   - **Generic Domain:** No tool-skill needed.
+   - **Stratio Application Domain:** Load `diagnose-stratio-applications` from `/stratio/aws/flux/doctor-k8s/skills/diagnose-stratio-applications/SKILL.md`. It provides the full execution model (Steps D.1–D.5) and the chart config file reference.
 
 4. Proceed to the matching execution branch below.
 
 ---
 
-## Execution Model
+## Phase 1 — Execution Model
 
-Three mutually exclusive branches. **Only one branch runs per deep-dive.** D7 and D8 always run at the end regardless of branch. **Stop and synthesize as soon as the root cause is clear — do not run further phases.**
+Three mutually exclusive branches. **Only one branch runs per deep-dive.** Each branch owns its blast-radius and GitOps context steps. **Stop and synthesize as soon as the root cause is clear — do not run further steps.**
 
-### Branch A — Generic Domain
-
-Run D1 first (always). After D1, route to only the phases that match the error signal — do not run all phases by default.
-
-```
-D1 (error extraction — always)
-    ↓
-Route from D1 error:
-  DependencyNotReady               → D3 only → D7+D8
-  Source issue (ChartFetchFailed)  → D2 only → D7+D8
-  ValuesError / substitution error → D4 only → D7+D8
-  Pod-level failure                → D6 → (D5 only if network suspected) → D7+D8
-  Source resource type             → D4 (auth secret) → D7+D8
-  No clear signal                  → D2 → D3 → D4 → D7+D8
-```
-
-**D5 (networking) and D6 (pods): run only when pod-level or connectivity symptoms are present.** Do not run as a default step.
-
-For Sources (`GitRepository`, `HelmRepository`, `OCIRepository`): D1 → D4 (auth secret) → D7
-For a `Pod`: D1 → D6 → D5 (network if suspected) → D3 (owner chain if needed)
+**When the root cause requires a Flux YAML fix** (wrong apiVersion, missing field, substitution variable, chart reference): invoke the `gitops-knowledge` skill from `gitops-skills@fluxcd` to generate the corrected manifest. Do not hand-write Flux YAML — the skill reads OpenAPI schemas before generating and enforces correct `apiVersion`/`kind` pairs and field constraints for all Flux CRDs.
 
 ### Branch B — Operator Domain
 
-**D1-D6 are NOT run.** Follow this decision tree exactly. **Run only the commands shown for the matching route. Stop and write the report as soon as root cause is identified.**
+Follow this decision tree exactly. **Run only the commands shown for the matching route. Stop and write the report as soon as root cause is identified.**
 
 #### Step B.1 — Error Signal (always, 4 commands in parallel)
 
@@ -156,7 +137,7 @@ Use the **Git Repository Paths** table from the loaded operator tool-skill. Read
 
 ### Branch C — System Services Domain
 
-**D1-D6 are NOT run.** Follow this decision tree exactly. **Run only the commands shown for the matching route. Stop and write the report as soon as root cause is identified.**
+Follow this decision tree exactly. **Run only the commands shown for the matching route. Stop and write the report as soon as root cause is identified.**
 
 #### Step C.1 — Error Signal (always, 2 commands in parallel)
 
@@ -248,216 +229,22 @@ Map `source` → local repo (`keos-system-services` → `/stratio/aws/flux/keos-
 | C.2 substituteFrom check | Substitution Variables |
 | C.2 pod logs | Pod State |
 | SS5 (if consulted for foundational) | Foundational Layer, Dependency Chain |
-| SS6 (if consulted for networking) | Namespace & Network |
+| SS6 (if consulted for networking) | Permissions & Network |
 | SS7 (if consulted for RBAC) | Permissions & Network |
 | SS8 (if consulted for secrets) | Substitution Variables, Permissions & Network |
 
 ---
 
-## Branch A — Generic Diagnostic Phases
+### Branch D — Stratio Application Domain
 
-### D1 — Full Error Extraction  *(Generic only — run first)*
+Follow the execution model from the loaded `diagnose-stratio-applications` tool-skill exactly (Steps D.1–D.5). **Run only the commands shown for the matching route. Stop and write the report as soon as root cause is identified.**
 
-Pull the **complete, untruncated** failure message and the most recent events. Run all three in parallel:
-
-```bash
-# Conditions block — untruncated
-kubectl get <kind> <name> -n <ns> \
-  -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\n"}{.message}{"\n---\n"}{end}'
-
-# Full describe (events included)
-kubectl describe <kind> <name> -n <ns>
-
-# Events scoped to this object
-kubectl get events -n <ns> \
-  --field-selector=involvedObject.name=<name> \
-  --sort-by='.lastTimestamp'
-```
-
-**What to look for:**
-- The `Ready=False` condition `message` field is the primary signal — always show it in full.
-- For Kustomizations: `ReconciliationFailed` reason contains the exact kustomize or substitution error.
-- For HelmReleases: `InstallFailed` / `UpgradeFailed` reasons include the Helm error string.
-- Events show *repeated* failures with timestamps — helps distinguish transient from persistent issues.
-
----
-
-### D2 — Source & Revision Check  *(Generic only)*
-
-Verify the upstream source is healthy and at the expected revision.
-
-```bash
-# --- Kustomization: check its GitRepository ---
-kubectl get kustomization <name> -n <ns> \
-  -o jsonpath='{.spec.sourceRef.kind}{"\t"}{.spec.sourceRef.name}{"\t"}{.spec.sourceRef.namespace}'
-
-kubectl get gitrepository <source-name> -n <source-ns:-flux-system> \
-  -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} revision={.status.artifact.revision} url={.spec.url}'
-
-# --- HelmRelease: check its HelmRepository and chart spec ---
-kubectl get helmrelease <name> -n <ns> \
-  -o jsonpath='sourceRef={.spec.chart.spec.sourceRef.kind}/{.spec.chart.spec.sourceRef.name} chart={.spec.chart.spec.chart} version={.spec.chart.spec.version}'
-
-kubectl get helmrepository <repo-name> -n <repo-ns> \
-  -o jsonpath='ready={.status.conditions[?(@.type=="Ready")].status} url={.spec.url}'
-```
-
-**What to look for:**
-- `ready=False` on the source means the resource cannot fetch new content regardless of its own config.
-- A `revision` mismatch between the source and the Kustomization's `status.lastAppliedRevision` means reconciliation is stuck on an old revision.
-- For HelmReleases, if chart `version` is a wildcard and the HelmRepository is unreachable, the controller cannot resolve the chart.
-
----
-
-### D3 — Dependency Chain Upward  *(Generic only)*
-
-Trace what this resource depends on and surface any upstream failures.
-
-```bash
-# --- Kustomization: list dependsOn and check each ---
-kubectl get kustomization <name> -n <ns> \
-  -o jsonpath='{range .spec.dependsOn[*]}{.namespace}{"\t"}{.name}{"\n"}{end}'
-
-# For each listed dependency — check Ready condition:
-kubectl get kustomization <dep-name> -n <dep-ns> \
-  -o jsonpath='{.metadata.namespace}/{.metadata.name}{"\t"}{.status.conditions[?(@.type=="Ready")].status}{"\t"}{.status.conditions[?(@.type=="Ready")].reason}{"\t"}{.status.conditions[?(@.type=="Ready")].message}'
-
-# --- HelmRelease: find the parent Kustomization ---
-kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A \
-  -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.spec.path}{"\n"}{end}' \
-  | grep <component-keyword>
-```
-
-**What to look for:**
-- If any upstream Kustomization has `Ready=False`, the root cause lives higher up — trace it first.
-- `DependencyNotReady` reason: the failure is in the listed dependency, not in this resource's own manifests.
-- Cross-namespace `dependsOn` are common: a Kustomization in `s000001-datastores` may depend on one in `flux-system`.
-
----
-
-### D4 — Substitution Variables / Auth Secret / Helm Values  *(Generic only)*
-
-**For Kustomizations** — verify all `postBuild.substituteFrom` entries exist:
-
-```bash
-kubectl get kustomization <name> -n <ns> \
-  -o jsonpath='{range .spec.postBuild.substituteFrom[*]}{.kind}{"\t"}{.name}{"\t"}optional={.optional}{"\n"}{end}'
-
-kubectl get configmap <cm-name> -n <target-ns> --ignore-not-found \
-  -o jsonpath='EXISTS keys={range $k,$v := .data}{$k}{" "}{end}'
-
-kubectl get secret <secret-name> -n <target-ns> --ignore-not-found \
-  -o jsonpath='EXISTS keys={range $k,$v := .data}{$k}{" "}{end}'
-
-kubectl get kustomization <name> -n <ns> \
-  -o jsonpath='{.spec.postBuild.substitute}'
-```
-
-**For Sources** — check the referenced auth Secret:
-
-```bash
-kubectl get <gitrepository|helmrepository|ocirepository> <name> -n <ns> \
-  -o jsonpath='secretRef={.spec.secretRef.name}'
-
-kubectl get secret <secret-name> -n <ns> --ignore-not-found \
-  -o jsonpath='EXISTS type={.type} keys={range $k,$v := .data}{$k}{" "}{end}'
-```
-
-**For HelmReleases** — inspect effective values and release history:
-
-```bash
-helm get values <release-name> -n <ns> 2>/dev/null
-helm history <release-name> -n <ns> --max 5 2>/dev/null
-
-kubectl get helmrelease <name> -n <ns> \
-  -o jsonpath='{range .spec.valuesFrom[*]}{.kind}/{.name} optional={.optional}{"\n"}{end}'
-```
-
-**What to look for:**
-- A **missing** non-optional ConfigMap or Secret in `substituteFrom` is one of the most common Kustomization failure causes.
-- A **missing auth Secret** for a GitRepository causes authentication failures that look like network errors.
-- For HelmReleases, `valuesFrom` references to missing ConfigMaps/Secrets cause `InstallFailed` with a message about missing values.
-
----
-
-### D5 — Namespace & Network Check  *(Generic only)*
-
-```bash
-kubectl get namespace <ns> \
-  -o jsonpath='name={.metadata.name} phase={.status.phase} capsule-tenant={.metadata.labels.capsule\.clastix\.io/tenant}'
-
-kubectl get networkpolicies -n <ns> \
-  -o custom-columns="NAME:.metadata.name,POD-SELECTOR:.spec.podSelector,POLICY-TYPES:.spec.policyTypes"
-
-kubectl get networkpolicies -n <ns> -o yaml | grep -A 20 "ingress:"
-
-kubectl get networkpolicies -n <dep-ns> -o wide
-```
-
-**What to look for:**
-- A namespace that does not exist means the Kustomization that creates it has not reconciled yet.
-- Missing `capsule.clastix.io/tenant` label means the namespace is not enrolled — Capsule may be blocking resource creation.
-- A NetworkPolicy that blocks ingress from the pod's calling namespace causes connection errors that surface as application-level failures.
-
----
-
-### D6 — Pod-Level Diagnostics  *(Generic only)*
-
-```bash
-kubectl get pods -n <ns> -l app.kubernetes.io/instance=<release-name> --no-headers 2>/dev/null
-kubectl get pods -n <ns> --no-headers  # fallback: all pods in namespace
-
-# For each non-Running pod — run in parallel:
-kubectl describe pod <pod-name> -n <ns>
-kubectl logs <pod-name> -n <ns> --tail=100 2>/dev/null
-kubectl logs <pod-name> -n <ns> --previous --tail=50 2>/dev/null
-
-kubectl get pod <pod-name> -n <ns> \
-  -o jsonpath='{range .spec.volumes[*]}vol={.name} cm={.configMap.name} secret={.secret.secretName}{"\n"}{end}'
-```
-
-**What to look for:**
-- `CrashLoopBackOff` → check `--previous` logs for the exit error.
-- `Pending` → check `describe` for `FailedScheduling` events (resource pressure, node selectors, taints).
-- `Init:Error` / `Init:CrashLoopBackOff` → init container failure; check `kubectl logs <pod> -c <init-container-name>`.
-- `CreateContainerConfigError` → a referenced ConfigMap or Secret does not exist.
-- `ImagePullBackOff` → registry URL or credentials issue; cross-check `CONTAINER_REGISTRY_URL` from `keos-runtime-info`.
-
----
-
-## Universal Phases
-
-### D7 — Downstream Blast Radius  *(run for Branch A; for B/C use Steps B.3/C.3)*
-
-Skip if the triage report already shows which resources are blocked.
-
-```bash
-kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A \
-  -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}' \
-  | grep DependencyNotReady
-```
-
-Filter the output for entries whose message references `<name>`. Resources with `DependencyNotReady` will self-heal when the root cause is fixed.
-
----
-
-### D8 — GitOps Repository Context  *(optional — skip unless root cause involves a path, overlay, or RSIP issue)*
-
-**Do not run D8 by default.** Run only when: the error message references a specific path, an overlay does not exist, or the root cause is ambiguous after all other steps.
-
-```bash
-# Get the overlay path (1 command)
-kubectl get kustomization <name> -n <ns> \
-  -o jsonpath='path={.spec.path} sourceRef={.spec.sourceRef.name}'
-```
-
-Map `sourceRef` → local repo:
-- `keos-apps` → `/stratio/aws/flux/keos-apps`
-- `keos-system-services` → `/stratio/aws/flux/keos-system-services`
-- `keos-use-cases` → `/stratio/aws/flux/keos-use-cases`
-- `keos-fleet` → `/stratio/aws/flux/keos-fleet`
-
-Read **only** the specific file at `spec.path` that is relevant to the error (e.g., kustomization.yaml at the overlay path). Do not read multiple files speculatively.
+The tool-skill provides:
+- **Step D.1** — Error Signal: 4 parallel commands (HelmRelease status, Kustomization status, pod states, MCP `gitops-cluster-debug`)
+- **Step D.2** — Targeted Resolution: per-route commands for `DependencyNotReady`, `ChartFetchFailed`, `ValuesError`, `InstallFailed`/`UpgradeFailed`, pod-level failures
+- **Step D.3** — Environment Configuration: live ConfigMap cross-reference against chart `config/<component>_env_vars.yaml` (run only when config is suspected)
+- **Step D.4** — Blast Radius
+- **Step D.5** — GitOps Context (skip unless path/overlay/substitute error)
 
 ---
 
@@ -494,16 +281,32 @@ Message:
   [OK]      ConfigMap/s000001-runtime-info (s000001-system)        keys: TENANT_NAME ...
   [MISSING] Secret/s000001-runtime-secrets (s000001-system)        optional=false  ← NOT FOUND
 
-### Namespace & Network
-  Namespace <ns>: [OK]  phase=Active  capsule-tenant=s000001
-  NetworkPolicies (2):
-    s000001-datastores-ingress-egress  — egress: open / ingress: from [s000001-datastores, keos-datastores]
-    postgres-pods-ingress              — ingress: from keos-core (app=sis)
-
 ### Pod State
   <pod-name>  CrashLoopBackOff  restarts=7
     Last log lines: <tail of logs>
     Mounted volumes missing: Secret/s000001-runtime-secrets
+
+### Application Health  (Stratio Application Domain only)
+  HelmRelease: [OK/FAIL]  <app-name> (<ns>) — reason=<reason>  (helm history: <description>)
+  Kustomization: [OK/FAIL]  apps-<app-name> (<ns>) — reason=<reason>
+  Pods (<N> total):
+    [Running]           <pod-name>
+    [CrashLoopBackOff]  <pod-name>  restarts=<N>
+      Last log lines: <tail excerpt>
+  Postrequisites: [OK/FAIL/ABSENT]  apps-<app-name>-postrequisites (<ns>)
+
+### Configuration  (Stratio Application Domain only)
+  substituteFrom sources:
+    [OK]      ConfigMap/keos-runtime-info (<ns>)         keys: CLUSTER_DOMAIN CONTAINER_REGISTRY_URL ...
+    [OK]      ConfigMap/<tenant>-runtime-info (<ns>)      keys: TENANT_NAME PGCLUSTER_NAME ...
+    [MISSING] Secret/<tenant>-runtime-secrets (<ns>)      optional=false  ← NOT FOUND
+  substitute variables:
+    PGBOUNCER_NAME=<value>   PGBOUNCER_NAMESPACE=<value>
+    PGCLUSTER_NAME=<value>   PGCLUSTER_NAMESPACE=<value>
+    [MISSING] VIRTUALIZER_NAME  ← referenced in values but absent from substitute block
+  Live ConfigMap cross-reference (Step D.3 only):
+    ConfigMap/<name> — key MB_DB_URL=<empty>  expected .Values.discovery.general.datastore.metadataDbIUrl
+    Chart template: /stratio/aws/flux/charts/<app-name>/config/<component>_env_vars.yaml
 
 ### Operator Health  (Operator Domain only)
   O1 Kustomization: [OK/FAIL]  system-services-<operator> (keos-datastores) — <status/reason>
@@ -558,7 +361,7 @@ Message:
 
 ## Cascading Failure Rule
 
-If D3 (generic) or O1/O4 (operator) or SS5 (system services) reveals that this resource's failure is caused by an upstream failure (`DependencyNotReady` with the upstream dep also `Ready=False`), **pivot to the upstream resource** and run the full deep dive on that one first. Report the pivot clearly:
+If Step D.2-A (Stratio application), Step B.2 `DependencyNotReady` route (operator), or Step C.2 `DependencyNotReady` route (system services) reveals that this resource's failure is caused by an upstream failure (the listed dep also `Ready=False`), **pivot to the upstream resource** and run the full deep dive on that one first. Report the pivot clearly:
 
 ```
 Upstream failure detected — redirecting deep dive to <Kind>/<name> (<namespace>).
