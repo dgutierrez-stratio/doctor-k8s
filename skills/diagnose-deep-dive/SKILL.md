@@ -248,6 +248,22 @@ The tool-skill provides:
 
 ---
 
+## Fix Proposal Protocol
+
+**Never commit, push, or create a PR during a diagnostic session without explicit user confirmation.**
+
+After identifying the root cause:
+
+1. **Describe the fix in natural language first.** Explain what needs to change, in which file, and why — before touching anything.
+2. **Ask for confirmation.** Use a clear question such as:
+   > "I can apply this fix: [plain-language description of the change]. Shall I proceed?"
+3. **Only act after the user explicitly approves.** Approval of one action (e.g. editing a file) does not imply approval of the next (e.g. committing, pushing, or opening a PR). Ask separately for each step.
+4. **When in doubt, propose — don't act.** If the scope of the fix is ambiguous, describe the options and let the user choose.
+
+This protocol applies at every stage: triage, deep-dive, GitOps YAML generation, and any interaction with the four repositories.
+
+---
+
 ## Output Format
 
 Produce the following report after all phases complete. **Omit sections not applicable to the resource type or domain.** Always include Error, Root Cause, and Blast Radius.

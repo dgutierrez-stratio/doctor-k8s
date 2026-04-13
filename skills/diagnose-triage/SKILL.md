@@ -99,3 +99,9 @@ Then also load `diagnose-deep-dive` from `/stratio/aws/flux/doctor-k8s/skills/di
 
 - The resolved resource **kind**, **name**, and **namespace**.
 - The full triage report produced in Step 1 (so the deep-dive skill can correlate with other visible failures and avoid re-running the same surface checks).
+
+---
+
+## Standing Rule — No Commits Without Explicit Approval
+
+Neither triage nor any downstream skill may commit, push, or open a PR at any point during a diagnostic session without the user explicitly asking for it. If a fix becomes apparent during triage (e.g. a missing file or wrong path), **describe it in natural language** and wait for the user to confirm before writing or changing anything in the repositories.

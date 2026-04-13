@@ -155,6 +155,8 @@ spec:
 
 6. **Changes to cluster config go in RSIPs, not in component YAML.** Cluster-specific values (registry URL, domain, provider, sizing) belong in the `ResourceSetInputProvider`, not hardcoded into HelmRelease values.
 
+7. **Never commit or push during diagnosis without explicit user confirmation.** During triage and deep-dive, the agent only reads cluster state — it never writes to Git. When a fix is identified, describe it in plain language and ask the user for approval before touching any file, creating any commit, or opening any PR. Prefer natural-language proposals over automated changes.
+
 ---
 
 ## Diagnostic Workflow
@@ -191,6 +193,7 @@ Load these skills when the task matches:
 | Audit or validate a GitOps repo | `gitops-repo-audit` skill from `gitops-skills@fluxcd` plugin |
 | Create or modify any Flux resource | `gitops-knowledge` skill from `gitops-skills@fluxcd` plugin |
 | Enable/disable an app for a tenant | `/stratio/aws/flux/keos-fleet/.github/skills/enable-application-tenant/SKILL.md` |
+| Test a chart pull request on a live cluster | `/stratio/aws/flux/doctor-k8s/skills/test-chart-pr/SKILL.md` |
 
 **Internal tool-skills** (loaded automatically — never load these directly):
 
