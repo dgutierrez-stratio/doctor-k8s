@@ -1,13 +1,35 @@
 ---
 name: test-chart-pr
-description: Temporarily pins a Stratio application in keos-apps to a chart pull-request build version so that the PR can be tested on a live cluster. Computes the PR version from the charts/VERSION file, edits the HelmRelease helm.yaml in keos-apps, asks the user about branching strategy, then commits and opens a PR. Always asks for explicit approval before any Git write operation.
+description: Manages the lifecycle of chart pull-request testing in keos-apps. PIN mode temporarily overrides a HelmRelease chart version to a PR build and opens a keos-apps PR. REVERT mode restores the original universe version placeholders once testing is complete. Always asks for explicit approval before any Git write operation.
 ---
 
 # Test Chart PR Skill
 
 ## Purpose
 
-Pin a specific Stratio application's HelmRelease to a chart pull-request build so the PR can be validated on a live cluster. The change is intentionally temporary — the PR must be reverted or closed once testing is complete.
+Manage the full lifecycle of chart PR testing on a live cluster:
+
+- **PIN mode** — override a HelmRelease chart version to a PR build and open a keos-apps PR for testing.
+- **REVERT mode** — restore the original `${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}` placeholders once testing is done.
+
+---
+
+## Mode Detection
+
+Determine which mode to run based on the user's request:
+
+| User says | Mode |
+|---|---|
+| "test PR 175 for datamarket-agent", "pin chart to PR…", "set up chart PR test" | **PIN** |
+| "revert the chart PR test", "rollback", "restore the chart version", "undo the pin", "testing is done" | **REVERT** |
+
+If the intent is ambiguous, ask: `"Should I pin a chart PR for testing, or revert a previous pin?"`
+
+---
+
+## PIN Mode — Steps 1–8
+
+### Step 1 — Parse Inputs
 
 ---
 
@@ -247,9 +269,179 @@ Print a concise summary:
 
 ---
 
-## Safety Rules
+## Safety Rules (PIN mode)
 
 - **Never skip the confirmation prompts** in Steps 4, 5, and 7. Each Git action requires its own explicit approval.
 - **Never push to `main`** in keos-apps. Always use a dedicated branch.
 - **Do not modify any overlay files** — only `app/base/helm.yaml`. Overlays inherit the base version.
 - If anything looks unexpected (missing file, unexpected version format, non-standard directory layout), stop and describe the situation to the user before proceeding.
+
+---
+
+## REVERT Mode
+
+Triggered when the user signals that testing is complete and they want to restore the original universe version placeholders.
+
+### Revert Step 1 — Identify the Chart
+
+Collect the chart name from the user's message. If not provided, ask:
+
+```
+Which chart should I revert? (e.g. datamarket-agent)
+```
+
+Validate the chart name:
+```bash
+ls /stratio/aws/flux/keos-apps/components/<chart-name>/
+```
+
+### Revert Step 2 — Inspect the Current State
+
+Read the current `spec.chart.spec.version` value from the HelmRelease:
+
+```bash
+# Read the file
+cat /stratio/aws/flux/keos-apps/components/<chart-name>/app/base/helm.yaml
+```
+
+Classify the current version:
+
+| Current value | Classification |
+|---|---|
+| Matches `X.Y.Z-PRNN-SNAPSHOT` | **Pinned to PR build** — safe to revert |
+| `${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}` | **Already restored** — nothing to do |
+| Any other value | **Unknown pin** — warn the user and ask for confirmation before proceeding |
+
+If already restored, report:
+
+```
+✓  <chart-name> is already using the standard universe version placeholders.
+   No changes needed.
+```
+
+Otherwise, present the plan:
+
+```
+Current version pin:  <current-value>
+Will be restored to:  ${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}
+
+File: keos-apps/components/<chart-name>/app/base/helm.yaml
+```
+
+### Revert Step 3 — Check for an Open keos-apps PR
+
+Look up any open PR on the test branch:
+
+```bash
+gh pr list \
+  --repo Stratio/keos-apps \
+  --head test/chart-pr-<chart-name>-pr<N> \
+  --state open \
+  --json number,title,url
+```
+
+If the PR number is not known (user didn't provide it), try to infer it from the current version pin (e.g. `15.1.0-PR175-SNAPSHOT` → PR 175) and search for branch `test/chart-pr-<chart-name>-pr175`.
+
+If an open PR is found, include it in the plan summary:
+
+```
+Open keos-apps PR: #<pr-number> — <title>
+                   <pr-url>
+This PR will be closed after the revert commit is pushed.
+```
+
+If no open PR is found, note it and continue.
+
+### Revert Step 4 — Confirm Before Acting
+
+Present the complete revert plan and ask for a single confirmation:
+
+```
+Revert plan for <chart-name>:
+
+  1. Edit keos-apps/components/<chart-name>/app/base/helm.yaml
+       version: <current-value>
+     → version: ${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}
+
+  2. Commit on branch: <branch-name>
+     Message: "revert(<chart-name>): restore universe version placeholders after PR<N> test"
+
+  3. Push the branch.
+
+  4. Close keos-apps PR #<pr-number>  ← only if an open PR was found
+
+Shall I proceed? (yes / no)
+```
+
+**Wait for explicit approval before any file or Git change.**
+
+### Revert Step 5 — Apply the Restore
+
+Edit the `version:` field back to the standard placeholders:
+
+**Replace:**
+```yaml
+      version: <pr-version>
+```
+
+**With:**
+```yaml
+      version: ${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}
+```
+
+Show the diff:
+
+```
+--- a/components/<chart-name>/app/base/helm.yaml
++++ b/components/<chart-name>/app/base/helm.yaml
+@@ ... @@
+-      version: <pr-version>
++      version: ${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}
+```
+
+### Revert Step 6 — Commit and Push
+
+```bash
+git -C /stratio/aws/flux/keos-apps add components/<chart-name>/app/base/helm.yaml
+git -C /stratio/aws/flux/keos-apps commit -m "$(cat <<'EOF'
+revert(<chart-name>): restore universe version placeholders after PR<N> test
+
+Removes the temporary chart version pin (<pr-version>) introduced for
+testing https://github.com/Stratio/charts/pull/<N> and restores the
+standard universe version substitution variables.
+
+Chart:   <chart-name>
+PR:      https://github.com/Stratio/charts/pull/<N>
+EOF
+)"
+git -C /stratio/aws/flux/keos-apps push
+```
+
+### Revert Step 7 — Close the keos-apps PR (if applicable)
+
+If an open keos-apps PR was found in Revert Step 3:
+
+```bash
+gh pr close <pr-number> \
+  --repo Stratio/keos-apps \
+  --comment "Testing complete. Chart version pin reverted — closing this PR."
+```
+
+### Revert Step 8 — Summary
+
+```
+✓  Chart PR test reverted
+   Chart:          <chart-name>
+   Removed pin:    <pr-version>
+   Restored to:    ${STRATIO_UNIVERSE_VERSION}${STRATIO_UNIVERSE_PRERELEASE_SUFFIX}
+   Revert commit:  <short-sha>
+   keos-apps PR:   closed (#<pr-number>)  ← or "no open PR found"
+```
+
+---
+
+## Safety Rules (REVERT mode)
+
+- **Always confirm before reverting** — show the full plan and wait for a single "yes" before touching files or Git.
+- **Never revert if the version is not a recognisable PR pin** without explicit user confirmation — an unknown value may have been set intentionally.
+- **Never push to `main`** — the revert commit goes to the same test branch (or a new branch if the test branch no longer exists); a fresh PR is not required for a revert that simply closes the original PR.

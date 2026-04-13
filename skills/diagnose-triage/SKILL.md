@@ -11,6 +11,33 @@ You are the **triage entry point**. Your sole job is to surface every visible fa
 
 ---
 
+## STEP 0 — Context Acquisition
+
+Before sweeping the cluster, determine whether a Component Context Card is already available.
+
+### Case A — Context Card Provided
+
+If the user's message (or an upstream skill) includes a Component Context Card (block starting with `COMPONENT CONTEXT · <name>`), treat it as the authoritative structure reference for this session:
+
+- Extract from the card: **namespace**, **Kustomization name**, **HelmRelease name**, **dependsOn list**, **substituteFrom declarations**, and **overlay path**
+- These fields are already resolved — do not re-run identity lookups or GitOps structure queries
+- In **STEP 1 Track B**: narrow `kubectl get pods` and `kubectl get events` to `-n <namespace>` instead of `-A`
+- In **STEP 2**: pass the card to the deep-dive skill alongside the triage report so it can skip Phase 0 and GitOps context lookups entirely
+
+### Case B — No Context Card, Specific Component Named
+
+If the user named a specific component (e.g. "why is governance failing", "debug postgres-operator", "check discovery") but no Context Card is present:
+
+1. Load `gather-component-context` from `/stratio/aws/flux/doctor-k8s/skills/gather-component-context/SKILL.md`
+2. Run it for the named component to produce the Context Card
+3. Treat the result as **Case A** for the remainder of this skill
+
+### Case C — No Context Card, No Specific Component
+
+Proceed directly to STEP 1 as a full cluster sweep with no narrowing. Context acquisition is not possible without a target.
+
+---
+
 ## STEP 1 — Triage Sweep
 
 Run both tracks in parallel. Do not wait for one to finish before starting the other.
@@ -30,18 +57,22 @@ This single prompt inspects controller health, source readiness, Kustomization r
 
 ### Track B — Pod and Event Signals (Layer 4 + signals)
 
-Run in parallel with Track A:
+Run in parallel with Track A.
+
+**Scope rule:** If a Component Context Card is available (Case A or B from STEP 0), replace `-A` with `-n <namespace>` from the card. For a full cluster sweep (Case C), use `-A`.
 
 ```bash
-# [T5] Non-running, non-completed pods (all namespaces)
+# [T5] Non-running, non-completed pods
 kubectl get pods -A \
   --field-selector=status.phase!=Running,status.phase!=Succeeded \
   --no-headers 2>/dev/null
+# ↑ Replace -A with -n <namespace> when Context Card is available
 
 # [T6] Recent Warning events (newest last, last 20)
 kubectl get events -A \
   --field-selector=type=Warning \
   --sort-by='.lastTimestamp' 2>/dev/null | tail -20
+# ↑ Replace -A with -n <namespace> when Context Card is available
 ```
 
 ### How to read the results
@@ -99,6 +130,7 @@ Then also load `diagnose-deep-dive` from `/stratio/aws/flux/doctor-k8s/skills/di
 
 - The resolved resource **kind**, **name**, and **namespace**.
 - The full triage report produced in Step 1 (so the deep-dive skill can correlate with other visible failures and avoid re-running the same surface checks).
+- The **Component Context Card** if one was produced or received in STEP 0 — pass it verbatim so the deep-dive skill can skip Phase 0 and GitOps context lookups.
 
 ---
 

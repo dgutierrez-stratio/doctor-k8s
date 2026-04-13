@@ -13,6 +13,27 @@ description: Perform a deep-dive root-cause analysis on a specific failing resou
 
 ---
 
+## Pre-Phase — Context Card Fast-Path
+
+**Check first:** Has a Component Context Card been passed in (by `diagnose-triage` or directly by the user)?
+
+A Context Card is present if the input contains a block starting with `COMPONENT CONTEXT · <name>`. When present:
+
+| Normally resolved in | With Context Card |
+|---|---|
+| Phase 0 identity resolution (kind, name, namespace) | **Skip** — read from card Identity section |
+| Phase 0 domain detection | **Skip** — derive from card Domain field |
+| Phase 0 tool-skill load | **Load immediately** — domain is known |
+| Branch C.4 / B.4 / D.5 GitOps Context commands | **Skip** — overlay path, source, and repo are in card GitOps Map |
+| ValuesError substituteFrom lookup (C.2 / B.2 / D.2) | **Skip initial structure query** — substituteFrom declarations are in card Configuration section; only run existence checks (`kubectl get <kind> <name> -n <ns> --ignore-not-found`) for the specific non-optional entries the card lists |
+| DependsOn chain navigation | **Accelerate** — declared dependencies are listed in card Flux Structure; jump directly to checking their Ready status |
+
+When a Context Card is present, jump to **Phase 0 Step 3** (load the tool-skill) using the domain from the card, then proceed to Phase 1 execution branches directly. Do not re-run identity or structural lookups.
+
+When a Context Card is **not** present, run Phase 0 in full as written below.
+
+---
+
 ## Phase 0 — Domain Detection & Tool Loading
 
 *Run first, before any kubectl commands.*
@@ -121,7 +142,9 @@ kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A \
 
 #### Step B.4 — GitOps Context (skip unless error involves a path, overlay, or RSIP issue)
 
-Use the **Git Repository Paths** table from the loaded operator tool-skill. Read only the specific file that is relevant to the error.
+**If a Component Context Card is available:** file coordinates are already resolved in the card's GitOps Map section — skip this step and read paths directly from the card.
+
+Otherwise: use the **Git Repository Paths** table from the loaded operator tool-skill. Read only the specific file that is relevant to the error.
 
 | Data source | Report section |
 |---|---|
@@ -214,6 +237,9 @@ kubectl get kustomizations.kustomize.toolkit.fluxcd.io -A \
 
 #### Step C.4 — GitOps Context (skip unless error involves a path, overlay, or RSIP issue)
 
+**If a Component Context Card is available:** overlay path, source repo, and file coordinates are already in the card's GitOps Map section — skip the kubectl lookup and read them from the card directly.
+
+Otherwise:
 ```bash
 kubectl get kustomization system-services-<name> -n <ns> \
   -o jsonpath='path={.spec.path} source={.spec.sourceRef.name}'
@@ -245,6 +271,8 @@ The tool-skill provides:
 - **Step D.3** — Environment Configuration: live ConfigMap cross-reference against chart `config/<component>_env_vars.yaml` (run only when config is suspected)
 - **Step D.4** — Blast Radius
 - **Step D.5** — GitOps Context (skip unless path/overlay/substitute error)
+
+**If a Component Context Card is available:** before running D.1, read the card's Configuration section for the declared `substituteFrom` entries and `substitute` variables. In D.2 `ValuesError` route, skip the initial substituteFrom structure query — use the card's declaration and run only existence checks for non-optional entries. In D.5, skip the spec.path/sourceRef kubectl lookup — use the GitOps Map from the card.
 
 ---
 

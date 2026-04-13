@@ -190,10 +190,11 @@ Load these skills when the task matches:
 |---|---|
 | Investigate any cluster or GitOps issue (always start here) | `/stratio/aws/flux/doctor-k8s/skills/diagnose-triage/SKILL.md` |
 | Root-cause analysis — called by `diagnose-triage` | `/stratio/aws/flux/doctor-k8s/skills/diagnose-deep-dive/SKILL.md` |
+| Build a navigation map for a component (structure, file paths, declared config) | `/stratio/aws/flux/doctor-k8s/skills/gather-component-context/SKILL.md` |
 | Audit or validate a GitOps repo | `gitops-repo-audit` skill from `gitops-skills@fluxcd` plugin |
 | Create or modify any Flux resource | `gitops-knowledge` skill from `gitops-skills@fluxcd` plugin |
 | Enable/disable an app for a tenant | `/stratio/aws/flux/keos-fleet/.github/skills/enable-application-tenant/SKILL.md` |
-| Test a chart pull request on a live cluster | `/stratio/aws/flux/doctor-k8s/skills/test-chart-pr/SKILL.md` |
+| Test a chart PR on a live cluster (pin version or revert pin) | `/stratio/aws/flux/doctor-k8s/skills/test-chart-pr/SKILL.md` |
 
 **Internal tool-skills** (loaded automatically — never load these directly):
 
